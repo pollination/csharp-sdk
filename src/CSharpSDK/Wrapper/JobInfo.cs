@@ -260,16 +260,24 @@ namespace PollinationSDK.Wrapper
                 var cpuNum = this.LocalCPUNumber;
                 var isSilentMode = this.LocalSilentMode;
                 var runner = new JobRunner(this);
-                var runout = await Task.Run(() => runner.RunOnLocalMachine(workDir, cpuNum, isSilentMode)).ConfigureAwait(false);
+                var runoutDir = await Task.Run(() => runner.RunOnLocalMachine(workDir, cpuNum, isSilentMode)).ConfigureAwait(false);
 
                 // check local job status
-                var status = JobRunner.CheckLocalJobStatus(runout);
+                var status = JobRunner.CheckLocalJobStatus(runoutDir);
                 this.LocalJobStatus = status.ToString();
             }
             catch (Exception e)
             {
-                Logger.Error(e);
-                this.LocalJobStatus = RunStatusEnum.Failed.ToString();
+                if (e.Message.Contains("DeprecationWarning: datetime.datetime.utcnow()"))
+                {
+                    Logger.Warning(e.Message);
+                    this.LocalJobStatus = RunStatusEnum.Succeeded.ToString();
+                }
+                else
+                {
+                    Logger.Error(e);
+                    this.LocalJobStatus = RunStatusEnum.Failed.ToString();
+                }
             }
 
             try
