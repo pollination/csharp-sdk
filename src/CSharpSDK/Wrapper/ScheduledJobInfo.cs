@@ -186,7 +186,7 @@ namespace PollinationSDK.Wrapper
                 var cloudJob = getAJobFromJobList();
                 var status = cloudJob.Status;
                 var startTime = status.StartedAt;
-                Logger.Info($"Init status: {status.ToJson()}");
+                Logger.Info("Init status: {status}", status.ToJson());
 
                 while (status.FinishedAt <= status.StartedAt)
                 {
@@ -220,7 +220,7 @@ namespace PollinationSDK.Wrapper
                     //_simulation = new Simulation(proj, simuId);
                 }
 
-                Logger.Info($"Finished status: {status.ToJson()}");
+                Logger.Info("Finished status: {status}", status.ToJson());
                 this.CloudJob = cloudJob;
                 // suspended by user
                 cancelToken.ThrowIfCancellationRequested();
@@ -304,14 +304,14 @@ namespace PollinationSDK.Wrapper
                 if (totalRuns == 0)
                 {
                     var err = new ArgumentException($"[Error] Job status: [{jobStatus.Status}]. There is no run available in this job");
-                    Logger.Error("{err}" + jobStatus?.ToJson(), new[] { err });
+                    Logger.Error("{err}\n{status}", err, jobStatus?.ToJson());
                     throw err;
                 }
 
                 if (page > totalRuns)
                 {
                     var err = new ArgumentException($"[Error] This job has {totalRuns} runs in total, a valid run index could from 0 to {totalRuns - 1};");
-                    Logger.Error("{err}" + jobStatus?.ToJson(), new[] { err });
+                    Logger.Error("{err}\n{status}", err, jobStatus?.ToJson());
                     throw err;
                 }
 
@@ -323,7 +323,7 @@ namespace PollinationSDK.Wrapper
                 if (!isRunFinished)
                 {
                     var err = new ArgumentException($"[Warning] Run status: {firstRun.Status.Status}. If this run [{firstRun.Id.Substring(0, 5)}] is scheduled but not finished, please check it again in a few seconds;");
-                    Logger.Error("{err}" + firstRun?.Status?.ToJson(), new[] { err });
+                    Logger.Error("{err}\n{status}", err, firstRun?.Status?.ToJson());
                     throw err;
                 }
 
