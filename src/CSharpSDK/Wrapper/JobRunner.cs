@@ -139,9 +139,9 @@ namespace PollinationSDK.Wrapper
                 var jobForLog = newJob.DuplicateJob();
                 jobForLog.Arguments = jobForLog.Arguments.Take(3).ToList();
                 Logger.Info($"Scheduling a job in {proj.Owner.Name}/{proj.Name}");
-                Logger.Info($"ONLY PRINTING OUT THE FIRST THREE ARGUMENTS \n{jobForLog.ToJson()}");
+                Logger.Info("ONLY PRINTING OUT THE FIRST THREE ARGUMENTS \n{job}", jobForLog.ToJson());
                 var runJob = await api.CreateJobAsync(proj.Owner.Name, proj.Name, newJob);
-                Logger.Info($"Job scheduled\n{runJob.ToJson()}");
+                Logger.Info("Job scheduled\n{job}", runJob.ToJson());
                 progressLogAction?.Invoke($"Start running..");
 
                 // give server a moment to start the simulation after it's scheduled.
