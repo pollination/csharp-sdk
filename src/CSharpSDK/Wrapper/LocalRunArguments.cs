@@ -37,14 +37,16 @@ namespace PollinationSDK.Wrapper
         //    }
         //}
 
-        private List<AnyOf<JobArgument, JobPathArgument>> CopyLocalPathArgs(string folder)
+        private List<AnyOf<JobArgument, JobPathArgument>> CopyLocalPathArgs(string folder, string relativeSubfolder = null)
         {
+            var destRoot = string.IsNullOrEmpty(relativeSubfolder)
+                ? folder
+                : Path.Combine(folder, relativeSubfolder);
+            Directory.CreateDirectory(destRoot);
+
             var newArgs = new List<AnyOf<JobArgument, JobPathArgument>>();
             foreach (var item in this._args)
             {
-                var argName = string.Empty;
-                object argValue = string.Empty;
-
                 if (item.Obj is JobPathArgument p)
                 {
                     //copy to folder
@@ -55,20 +57,24 @@ namespace PollinationSDK.Wrapper
                         if (!File.Exists(tempPath))
                             throw new ArgumentException($"Failed to find path argument {tempPath}");
                         var fileName = Path.GetFileName(tempPath);
-                        var newPath = Path.Combine(folder, fileName);
+                        var newPath = Path.Combine(destRoot, fileName);
                         File.Copy(tempPath, newPath, true);
                         if (!File.Exists(newPath))
                             throw new ArgumentException($"Failed to find path argument {newPath}");
 
-                        pathName = fileName;
+                        pathName = string.IsNullOrEmpty(relativeSubfolder)
+                            ? fileName
+                            : Path.Combine(relativeSubfolder, fileName).Replace("\\", "/");
                     }
                     else // folder type
                     {
                         if (!Directory.Exists(tempPath))
                             throw new ArgumentException($"Failed to find path argument {tempPath}");
 
-                        // copy all contents from tempPath to folder
-                        var targetDir = folder;
+                        // copy all contents from tempPath to targetDir
+                        var targetDir = string.IsNullOrEmpty(relativeSubfolder)
+                            ? destRoot
+                            : Path.Combine(destRoot, p.Name);
                         Directory.CreateDirectory(targetDir);
                         var subDirs = Directory.GetDirectories(tempPath, "*", SearchOption.AllDirectories);
                         foreach (var dir in subDirs)
@@ -83,10 +89,11 @@ namespace PollinationSDK.Wrapper
                             File.Copy(f, targetPath, true);
                         }
 
-                        pathName = folder;
+                        pathName = string.IsNullOrEmpty(relativeSubfolder)
+                            ? folder
+                            : Path.Combine(relativeSubfolder, p.Name).Replace("\\", "/");
                     }
-                 
-                  
+
                     newArgs.Add(new JobPathArgument(p.Name, new ProjectFolder(path: pathName)));
 
                 }
@@ -98,11 +105,10 @@ namespace PollinationSDK.Wrapper
             return newArgs;
         }
 
-
-        public string SaveToFolder(string folder)
+        private Dictionary<string, object> BuildInputDictionary(string folder, string relativeSubfolder = null)
         {
             var dic = new Dictionary<string, object>();
-            var args = CopyLocalPathArgs(folder);
+            var args = CopyLocalPathArgs(folder, relativeSubfolder);
             foreach (var item in args)
             {
                 var argName = string.Empty;
@@ -122,13 +128,44 @@ namespace PollinationSDK.Wrapper
                 dic.Add(argName, argValue);
             }
 
-            //// save original List<AnyOf<JobArgument, JobPathArgument>> to inputs_raw.json
-            //string rawJson = JsonConvert.SerializeObject(args, JsonSetting.AnyOfConvertSetting);
-            //var rawPath = Path.Combine(folder, "inputs_raw.json");
-            //File.WriteAllText(rawPath, rawJson);
+            return dic;
+        }
 
+        public string SaveToFolder(string folder)
+        {
+            var dic = BuildInputDictionary(folder);
 
             string json = JsonConvert.SerializeObject(dic, Formatting.Indented);
+            var path = Path.Combine(folder, "inputs.json");
+            File.WriteAllText(path, json);
+            if (!File.Exists(path))
+                throw new ArgumentException("Failed to save inputs.json");
+            return path;
+        }
+
+        public static string SaveMultiRunToFolder(List<List<AnyOf<JobArgument, JobPathArgument>>> allRunArgs, string folder)
+        {
+            if (allRunArgs == null || !allRunArgs.Any())
+                throw new ArgumentException("No run arguments provided.");
+
+            if (allRunArgs.Count == 1)
+                return new LocalRunArguments(allRunArgs[0]).SaveToFolder(folder);
+
+            var runs = new List<Dictionary<string, object>>();
+            for (int i = 0; i < allRunArgs.Count; i++)
+            {
+                var runId = $"run_{i:D2}";
+                var relSubdir = Path.Combine("_inputs", runId);
+                var localArg = new LocalRunArguments(allRunArgs[i]);
+                var dic = localArg.BuildInputDictionary(folder, relSubdir);
+                if (!dic.ContainsKey("simulation_id") || dic["simulation_id"] == null || string.IsNullOrWhiteSpace(dic["simulation_id"].ToString()))
+                {
+                    dic["simulation_id"] = runId;
+                }
+                runs.Add(dic);
+            }
+
+            string json = JsonConvert.SerializeObject(runs, Formatting.Indented);
             var path = Path.Combine(folder, "inputs.json");
             File.WriteAllText(path, json);
             if (!File.Exists(path))

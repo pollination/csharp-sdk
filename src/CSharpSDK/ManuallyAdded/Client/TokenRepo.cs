@@ -45,14 +45,19 @@ namespace PollinationSDK.Client
 
             var res = client.Post<Dictionary<string, string>>(req);
 
-            string detail = null;
-
-            res.Data.TryGetValue("detail", out detail);
-            res.Data.TryGetValue("message", out detail);
-
-            if (detail != null)
+            if (!res.IsSuccessful || res.Data == null || !res.Data.ContainsKey("id_token"))
             {
-                throw new Exception(detail);
+                string detail = null;
+                if (res.Data != null)
+                {
+                    if (!res.Data.TryGetValue("detail", out detail) || string.IsNullOrEmpty(detail))
+                        res.Data.TryGetValue("message", out detail);
+                }
+
+                var errMsg = !string.IsNullOrEmpty(detail)
+                    ? detail
+                    : $"Failed to refresh token (HTTP {(int)res.StatusCode}): {res.Content ?? res.ErrorMessage}";
+                throw new Exception(errMsg);
             }
 
             this.IDToken = res.Data["id_token"];

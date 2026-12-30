@@ -272,6 +272,28 @@ namespace PollinationSDK.Wrapper
 
             if (schJobInfo.IsLocalJob)
             {
+                var runFolders = JobRunner.GetLocalRunFolders(schJobInfo.SavedLocalPath);
+                if (runFolders.Any())
+                {
+                    if (runIndex < 0 || runIndex >= runFolders.Count)
+                        throw new ArgumentException($"Invalid run index [{runIndex}]. Local job [{schJobInfo.SavedLocalPath}] has {runFolders.Count} runs (0..{runFolders.Count - 1}).");
+
+                    var runFolder = runFolders[runIndex];
+                    var runStatus = JobRunner.CheckLocalJobStatus(runFolder);
+                    if (runStatus != RunStatusEnum.Succeeded)
+                    {
+                        var runErr = JobRunner.GetJobErrors(runFolder);
+                        if (!string.IsNullOrEmpty(runErr))
+                            throw new ArgumentException(runErr);
+
+                        throw new ArgumentException($"Failed to load local run [{runIndex}] at [{runFolder}]. Run status is [{runStatus}]");
+                    }
+
+                    var multiRunInfo = new RunInfo(schJobInfo, runFolder, runIndex);
+                    _runInfoCache[runIndex] = multiRunInfo;
+                    return multiRunInfo;
+                }
+
                 if (schJobInfo.LocalJob.LocalJobStatus != RunStatusEnum.Succeeded.ToString())
                 {
                     var err = JobRunner.GetJobErrors(schJobInfo.SavedLocalPath);
@@ -282,6 +304,7 @@ namespace PollinationSDK.Wrapper
                 }
 
                 var runInfo = new RunInfo(schJobInfo);
+                _runInfoCache[runIndex] = runInfo;
                 return runInfo;
             }
             else

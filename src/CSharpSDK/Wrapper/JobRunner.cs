@@ -2,6 +2,7 @@
  extern alias LBTRestSharp; using System;
 using LBT.Newtonsoft.Json.Linq;
 using PollinationSDK.Api;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -203,10 +204,13 @@ namespace PollinationSDK.Wrapper
             var recipeTag = this.JobInfo.Recipe.Metadata.Tag;
 
             var localArgs = this.Job.Arguments;
-            var localArg = new LocalRunArguments(localArgs.FirstOrDefault()); //TODO: ignore parametric runs for now
+            if (localArgs == null || !localArgs.Any())
+                throw new ArgumentException("Job has no run arguments to execute locally.");
 
-            //localArg.Validate(userRecipe);
-            var inputJson = localArg.SaveToFolder(workDir); //save args to input.json file
+            // save args to inputs.json (single-run object or multi-run array)
+            var inputJson = localArgs.Count == 1
+                ? new LocalRunArguments(localArgs.FirstOrDefault()).SaveToFolder(workDir)
+                : LocalRunArguments.SaveMultiRunToFolder(localArgs, workDir);
 
 
             // Execute
@@ -251,7 +255,11 @@ namespace PollinationSDK.Wrapper
             try
             {
                 //"C:\Users\mingo\simulation\Unnamed\Unnamed\__logs__\status.json"
-                var logDir = Directory.GetDirectories(workDir, "*__logs__*", SearchOption.AllDirectories).FirstOrDefault();
+                var logDir = Directory.GetDirectories(workDir, "*__logs__*", SearchOption.AllDirectories)
+                    .OrderBy(_ => _.Length)
+                    .FirstOrDefault();
+                if (string.IsNullOrEmpty(logDir))
+                    return RunStatusEnum.Unknown;
 
                 var statusFile = Path.Combine(logDir, "status.json");
                 if (!File.Exists(statusFile))
@@ -260,9 +268,31 @@ namespace PollinationSDK.Wrapper
                 //read status.json
                 var sJson = File.ReadAllText(statusFile);
                 JToken jt = JToken.Parse(sJson);
-                var statusToken = jt["status"]["status"];
+                var statusObj = jt["status"];
+                var statusToken = statusObj?["status"];
                 if (statusToken == null)
                     return RunStatusEnum.Unknown;
+
+                var statusType = statusObj?["type"]?.ToString();
+                if (string.Equals(statusType, "JobStatus", StringComparison.OrdinalIgnoreCase))
+                {
+                    var jobSt = statusToken.ToString();
+                    var runsCompleted = statusObj["runs_completed"]?.Value<int>() ?? 0;
+                    var runsFailed = statusObj["runs_failed"]?.Value<int>() ?? 0;
+                    var runsCancelled = statusObj["runs_cancelled"]?.Value<int>() ?? 0;
+
+                    if (string.Equals(jobSt, "Completed", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return (runsCompleted > 0 || runsFailed == 0)
+                            ? RunStatusEnum.Succeeded
+                            : RunStatusEnum.Failed;
+                    }
+                    if (string.Equals(jobSt, "Failed", StringComparison.OrdinalIgnoreCase))
+                        return RunStatusEnum.Failed;
+                    if (string.Equals(jobSt, "Cancelled", StringComparison.OrdinalIgnoreCase) || runsCancelled > 0)
+                        return RunStatusEnum.Cancelled;
+                    return RunStatusEnum.Cancelled;
+                }
 
                 var st = statusToken.ToObject<RunStatusEnum>();
 
@@ -278,11 +308,76 @@ namespace PollinationSDK.Wrapper
             }
         }
 
+        /// <summary>
+        /// Return per-run folders for a multi-run local job (ordered by run folder name).
+        /// Returns an empty list for legacy single-run local jobs.
+        /// </summary>
+        public static List<string> GetLocalRunFolders(string workDir)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(workDir) || !Directory.Exists(workDir))
+                return result;
+
+            try
+            {
+                var logDirs = Directory.GetDirectories(workDir, "*__logs__*", SearchOption.AllDirectories)
+                    .OrderBy(_ => _.Length)
+                    .ToList();
+                if (!logDirs.Any())
+                    return result;
+
+                var topStatusFile = Path.Combine(logDirs[0], "status.json");
+                if (!File.Exists(topStatusFile))
+                    return result;
+
+                var topJt = JToken.Parse(File.ReadAllText(topStatusFile));
+                var topType = topJt["status"]?["type"]?.ToString();
+                if (!string.Equals(topType, "JobStatus", StringComparison.OrdinalIgnoreCase))
+                    return result;
+
+                foreach (var logDir in logDirs.Skip(1))
+                {
+                    var statusFile = Path.Combine(logDir, "status.json");
+                    if (!File.Exists(statusFile))
+                        continue;
+
+                    try
+                    {
+                        var jt = JToken.Parse(File.ReadAllText(statusFile));
+                        var stType = jt["status"]?["type"]?.ToString();
+                        if (string.Equals(stType, "RunStatus", StringComparison.OrdinalIgnoreCase))
+                        {
+                            var runFolder = Path.GetDirectoryName(logDir);
+                            if (!string.IsNullOrEmpty(runFolder))
+                                result.Add(runFolder);
+                        }
+                    }
+                    catch (Exception)
+                    {
+                        // skip unreadable status files
+                    }
+                }
+
+                result.Sort(StringComparer.OrdinalIgnoreCase);
+            }
+            catch (Exception)
+            {
+                return new List<string>();
+            }
+
+            return result;
+        }
+
         public static string GetJobErrors(string workDir)
         {
             try
             {
-                var logDir = Directory.GetDirectories(workDir, "*__logs__*", SearchOption.AllDirectories).FirstOrDefault();
+                var logDir = Directory.GetDirectories(workDir, "*__logs__*", SearchOption.AllDirectories)
+                    .OrderBy(_ => _.Length)
+                    .FirstOrDefault();
+                if (string.IsNullOrEmpty(logDir))
+                    return string.Empty;
+
                 var errFile = Path.Combine(logDir, "err.log");
                 if (!File.Exists(errFile))
                     return string.Empty;
