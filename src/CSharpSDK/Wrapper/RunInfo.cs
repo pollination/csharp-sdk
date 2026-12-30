@@ -519,7 +519,7 @@ namespace PollinationSDK.Wrapper
                     Directory.CreateDirectory(newRoot);
 
                     // file type 
-                    if (!Helper.IsDirectory(newPath))
+                    if (!Helper.IsDirectory(dup.LocalPath))
                     {
                         File.Copy(dup.LocalPath, newPath, true);
                     }
