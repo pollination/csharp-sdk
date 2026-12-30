@@ -179,5 +179,78 @@ namespace PollinationSDK.LocalTests
             var rootInfo = new RunInfo(workRoot);
             Assert.AreEqual(workRoot, rootInfo.RunID);
         }
+
+        [Test]
+        public void RunInfo_MultiRun_GetLocalInputs_SkipsInternalKeys_And_LoadLocalRunAssets_IsolatesOutputs()
+        {
+            var workRoot = Path.Combine(_tempDir, "Study");
+            var jobDir = Path.Combine(workRoot, "Study");
+            var jobLogs = Path.Combine(jobDir, "__logs__");
+            var run0Dir = Path.Combine(jobDir, "run_00");
+            var run1Dir = Path.Combine(jobDir, "run_01");
+            Directory.CreateDirectory(jobLogs);
+            Directory.CreateDirectory(Path.Combine(run0Dir, "__logs__"));
+            Directory.CreateDirectory(Path.Combine(run1Dir, "__logs__"));
+            Directory.CreateDirectory(Path.Combine(workRoot, "_inputs", "run_00"));
+            Directory.CreateDirectory(Path.Combine(workRoot, "_inputs", "run_01"));
+
+            File.WriteAllText(Path.Combine(workRoot, "_inputs", "run_00", "model.hbjson"), "model-0");
+            File.WriteAllText(Path.Combine(workRoot, "_inputs", "run_01", "model.hbjson"), "model-1");
+            File.WriteAllText(Path.Combine(run0Dir, "eui.json"), "{\"eui\": 100}");
+            File.WriteAllText(Path.Combine(run1Dir, "eui.json"), "{\"eui\": 200}");
+
+            File.WriteAllText(
+                Path.Combine(workRoot, "inputs.json"),
+                "[{\"model\":\"_inputs/run_00/model.hbjson\",\"simulation_id\":\"run_00\",\"__run_id__\":\"run_00\"},{\"model\":\"_inputs/run_01/model.hbjson\",\"simulation_id\":\"run_01\",\"__run_id__\":\"run_01\"}]"
+            );
+            File.WriteAllText(
+                Path.Combine(jobLogs, "status.json"),
+                "{\"id\":\"job-m2\",\"status\":{\"type\":\"JobStatus\",\"status\":\"Completed\",\"runs_completed\":2,\"runs_failed\":0,\"runs_cancelled\":0}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run0Dir, "__logs__", "status.json"),
+                "{\"id\":\"job-m2_00\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Succeeded\"}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run1Dir, "__logs__", "status.json"),
+                "{\"id\":\"job-m2_01\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Succeeded\"}}"
+            );
+
+            var recipe = new RecipeInterface(
+                metadata: new MetaData("annual-energy-use", "0.5.11"),
+                source: "https://api.pollination.solutions/registries/ladybug-tools/recipe/annual-energy-use/0.5.11",
+                inputs: new List<AnyOf<DAGGenericInput, DAGStringInput, DAGIntegerInput, DAGNumberInput, DAGBooleanInput, DAGFolderInput, DAGFileInput, DAGPathInput, DAGArrayInput, DAGJSONObjectInput>>
+                {
+                    new DAGFileInput("model", required: true)
+                },
+                outputs: new List<AnyOf<DAGGenericOutput, DAGStringOutput, DAGIntegerOutput, DAGNumberOutput, DAGBooleanOutput, DAGFolderOutput, DAGFileOutput, DAGPathOutput, DAGArrayOutput, DAGJSONObjectOutput>>
+                {
+                    new DAGFileOutput("eui", from: new FileReference("eui.json"))
+                }
+            );
+            var jobInfo = new JobInfo(recipe);
+            jobInfo.SetLocalJob("pollination", "demo", _tempDir, 2);
+            jobInfo.LocalJobStatus = RunStatusEnum.Succeeded.ToString();
+            var schJob = new ScheduledJobInfo(jobInfo, workRoot);
+            File.WriteAllText(Path.Combine(workRoot, "job.json"), schJob.ToJson());
+
+            // Verify GetInputs skips simulation_id / __run_id__
+            var r0 = schJob.GetRunInfo(0);
+            var r1 = schJob.GetRunInfo(1);
+            var r0Inputs = r0.GetInputs();
+            Assert.AreEqual(1, r0Inputs.Count);
+            Assert.AreEqual("model", r0Inputs[0].Name);
+
+            // Verify LoadLocalRunAssets loads isolated output + falls back to _localJobRoot for input
+            var r0Outputs = r0.GetOutputAssets("grasshopper");
+            var r1Outputs = r1.GetOutputAssets("grasshopper");
+            var loaded0 = r0.LoadLocalRunAssets(new List<RunAssetBase>(r0Outputs));
+            var loaded1 = r1.LoadLocalRunAssets(new List<RunAssetBase>(r1Outputs));
+            Assert.AreEqual("{\"eui\": 100}", File.ReadAllText(loaded0[0].LocalPath));
+            Assert.AreEqual("{\"eui\": 200}", File.ReadAllText(loaded1[0].LocalPath));
+
+            var loadedIn0 = r0.LoadLocalRunAssets(new List<RunAssetBase>(r0.GetInputAssets()));
+            Assert.AreEqual("model-0", File.ReadAllText(loadedIn0[0].LocalPath));
+        }
     }
 }
