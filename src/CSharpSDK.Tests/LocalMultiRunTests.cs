@@ -138,5 +138,46 @@ namespace PollinationSDK.LocalTests
             var ex = Assert.Throws<ArgumentException>(() => schJob.GetRunInfo(0));
             Assert.AreEqual("Please log in to Pollination first.", ex.Message);
         }
+
+        [Test]
+        public void RunInfo_FromMultiRunSubfolder_ResolvesParentJobJsonAndIsolatesRun()
+        {
+            var workRoot = Path.Combine(_tempDir, "Unnamed");
+            var jobDir = Path.Combine(workRoot, "Unnamed");
+            var jobLogs = Path.Combine(jobDir, "__logs__");
+            var run0Dir = Path.Combine(jobDir, "run_00");
+            var run1Dir = Path.Combine(jobDir, "run_01");
+            Directory.CreateDirectory(jobLogs);
+            Directory.CreateDirectory(Path.Combine(run0Dir, "__logs__"));
+            Directory.CreateDirectory(Path.Combine(run1Dir, "__logs__"));
+
+            File.WriteAllText(
+                Path.Combine(workRoot, "job.json"),
+                "{\"JobID\":\"job-multi\",\"SavedLocalPath\":\"" + workRoot.Replace("\\", "\\\\") + "\",\"LocalJob\":{\"IsLocalJob\":true,\"ProjectSlug\":\"pollination/demo\",\"LocalJobStatus\":\"Succeeded\"}}"
+            );
+            File.WriteAllText(
+                Path.Combine(jobLogs, "status.json"),
+                "{\"id\":\"job-multi\",\"status\":{\"type\":\"JobStatus\",\"status\":\"Completed\",\"runs_completed\":2,\"runs_failed\":0,\"runs_cancelled\":0}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run0Dir, "__logs__", "status.json"),
+                "{\"id\":\"job-multi_00\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Succeeded\"}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run1Dir, "__logs__", "status.json"),
+                "{\"id\":\"job-multi_01\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Succeeded\"}}"
+            );
+
+            // Reconstructing RunInfo from a multi-run subfolder (as LoadAssets does via LOCAL:<run0Dir>)
+            var run0Info = new RunInfo(run0Dir);
+            Assert.IsTrue(run0Info.IsLocalRun);
+            Assert.AreEqual(Path.GetFullPath(run0Dir), run0Info.RunID);
+            Assert.AreEqual("pollination/demo", run0Info.ProjectSlug);
+            Assert.AreEqual("Status: Succeeded", run0Info.GetStatusMessage());
+
+            // Single-run style folder (job.json directly in root) still works unchanged
+            var rootInfo = new RunInfo(workRoot);
+            Assert.AreEqual(workRoot, rootInfo.RunID);
+        }
     }
 }

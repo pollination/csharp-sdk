@@ -211,6 +211,10 @@ namespace PollinationSDK.Wrapper
 
         public virtual RunInfo GetRunInfo()
         {
+            // check cached RunInfo first (works for both local and cloud assets)
+            if (this is RunAssetBase runAsset && runAsset.RunInfo != null)
+                return runAsset.RunInfo;
+
             if (this.RunSource.StartsWith("LOCAL:"))
             {
                 var folder = this.RunSource.Substring(6);
@@ -218,10 +222,6 @@ namespace PollinationSDK.Wrapper
             }
             else
             {
-                // check cached RunInfo
-                if (this is RunAssetBase runAsset && runAsset.RunInfo != null)
-                    return runAsset.RunInfo;
-
                 // recreate RunInfo
                 var run = GetRun();
                 var proj = GetRoject();
@@ -229,7 +229,6 @@ namespace PollinationSDK.Wrapper
                 var runInfo = new RunInfo(proj, run);
                 return runInfo;
             }
-        
         }
 
 

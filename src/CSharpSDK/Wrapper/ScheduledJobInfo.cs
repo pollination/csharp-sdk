@@ -84,16 +84,37 @@ namespace PollinationSDK.Wrapper
         }
 
         /// <summary>
-        /// Load from a local run's folder.
-        /// This folder must contains job.json for JobInfo
+        /// Load from a local job's root folder (single-run or multi-run) or from a
+        /// per-run subfolder inside a multi-run local job (e.g. .../Unnamed/run_00).
         /// </summary>
-        /// <param name="folder"></param>
+        /// <param name="runFolder"></param>
         /// <returns></returns>
         public static ScheduledJobInfo From(string runFolder)
         {
             if (!Directory.Exists(runFolder))
                 throw new System.ArgumentException($"Invalid run folder {runFolder}");
+
             var jobJson = Path.Combine(runFolder, "job.json");
+            if (!File.Exists(jobJson))
+            {
+                // Multi-run local study: job.json lives at the job root above <job_name>/<run_id>
+                var runStatusFile = Path.Combine(runFolder, "__logs__", "status.json");
+                if (File.Exists(runStatusFile))
+                {
+                    var current = Directory.GetParent(runFolder);
+                    for (int depth = 0; depth < 3 && current != null; depth++)
+                    {
+                        var candidate = Path.Combine(current.FullName, "job.json");
+                        if (File.Exists(candidate))
+                        {
+                            jobJson = candidate;
+                            break;
+                        }
+                        current = current.Parent;
+                    }
+                }
+            }
+
             if (!File.Exists(jobJson))
                 throw new System.ArgumentException($"{runFolder} doesn't have a job.json file!");
 
