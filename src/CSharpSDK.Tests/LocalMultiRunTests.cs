@@ -124,5 +124,19 @@ namespace PollinationSDK.LocalTests
             Assert.AreEqual(RunStatusEnum.Succeeded, JobRunner.CheckLocalJobStatus(Path.Combine(_tempDir, "single")));
             Assert.IsEmpty(JobRunner.GetLocalRunFolders(Path.Combine(_tempDir, "single")));
         }
+
+        [Test]
+        public void ScheduledJobInfo_SurfacesLocalJobErrorMessage_WhenErrLogMissing()
+        {
+            var emptyDir = Path.Combine(_tempDir, "failed_before_luigi");
+            Directory.CreateDirectory(emptyDir);
+
+            var jobJson = "{\"JobID\":\"test-id\",\"SavedLocalPath\":\"" + emptyDir.Replace("\\", "\\\\") + "\",\"LocalJob\":{\"IsLocalJob\":true,\"LocalJobStatus\":\"Failed\",\"LocalJobErrorMessage\":\"Please log in to Pollination first.\"}}";
+            var schJob = ScheduledJobInfo.FromJson(jobJson);
+
+            Assert.AreEqual("Please log in to Pollination first.", schJob.LocalJob.LocalJobErrorMessage);
+            var ex = Assert.Throws<ArgumentException>(() => schJob.GetRunInfo(0));
+            Assert.AreEqual("Please log in to Pollination first.", ex.Message);
+        }
     }
 }

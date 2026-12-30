@@ -25,6 +25,7 @@ namespace PollinationSDK.Wrapper
         public bool LocalSilentMode { get; set; } // for local job only
         public string Platform { get; set; } = "unknown"; // rhino, revit, grasshopper
         public string LocalJobStatus { get; set; } = "unknown"; // RunStatusEnum for a local job
+        public string LocalJobErrorMessage { get; set; } // error message when a local job fails before or during execution
 
         [IgnoreDataMember]
         public string LocalRunOutputFolder => GetLocalRunDir(this.LocalRunFolder, Job);
@@ -255,6 +256,7 @@ namespace PollinationSDK.Wrapper
                 throw new ArgumentException($"Please call SetLocalJob() before running a job");
 
             var workDir = this.LocalRunOutputFolder;
+            this.LocalJobErrorMessage = null;
             try
             {
                 var cpuNum = this.LocalCPUNumber;
@@ -265,6 +267,12 @@ namespace PollinationSDK.Wrapper
                 // check local job status
                 var status = JobRunner.CheckLocalJobStatus(runoutDir);
                 this.LocalJobStatus = status.ToString();
+                if (status == RunStatusEnum.Failed)
+                {
+                    var runErr = JobRunner.GetJobErrors(runoutDir);
+                    if (!string.IsNullOrEmpty(runErr))
+                        this.LocalJobErrorMessage = runErr;
+                }
             }
             catch (Exception e)
             {
@@ -277,6 +285,7 @@ namespace PollinationSDK.Wrapper
                 {
                     Logger.Error(e);
                     this.LocalJobStatus = RunStatusEnum.Failed.ToString();
+                    this.LocalJobErrorMessage = e.InnerException?.Message ?? e.Message;
                 }
             }
 

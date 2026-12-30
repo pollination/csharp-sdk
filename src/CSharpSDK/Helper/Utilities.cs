@@ -61,8 +61,7 @@ namespace PollinationSDK
 
             if (!request.Parameters.Any())
             {
-                Logger.ThrowError("Please login first for downloading recipes!");
-             
+                Logger.ThrowError("Please log in to Pollination first (right-click the component -> Login) before downloading recipes.");
             }
 
             request.AddParameter("owner", owner);
@@ -73,7 +72,12 @@ namespace PollinationSDK
             var response = client.Execute(request);
             if (response.StatusCode != System.Net.HttpStatusCode.OK)
             {
-                Logger.ThrowError($"HttpCode {(int)response.StatusCode}: Failed to download {recipeName}");
+                if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized ||
+                    response.StatusCode == System.Net.HttpStatusCode.Forbidden)
+                {
+                    Logger.ThrowError($"Authentication failed (HttpCode {(int)response.StatusCode}) while downloading {owner}/{recipeName}:{tag}. Please right-click the component and log in to Pollination again.");
+                }
+                Logger.ThrowError($"HttpCode {(int)response.StatusCode}: Failed to download {owner}/{recipeName}:{tag}");
             }
 
             //{Content-Disposition=attachment; filename=annual-daylight-0.6.4.zip}
