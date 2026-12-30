@@ -80,9 +80,30 @@ namespace PollinationSDK.Wrapper
         }
 
         public RunInfo(string localRunFolder)
-            : this(ScheduledJobInfo.From(localRunFolder))
         {
+            var schJob = ScheduledJobInfo.From(localRunFolder);
+            var fullRunFolder = Path.GetFullPath(localRunFolder)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var fullJobRoot = Path.GetFullPath(schJob.SavedLocalPath)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            var isRunSubfolder = !string.Equals(fullRunFolder, fullJobRoot, StringComparison.OrdinalIgnoreCase);
 
+            this.Run = new Run(isRunSubfolder ? fullRunFolder : schJob.SavedLocalPath);
+            var proj = schJob.ProjectSlug.Split('/');
+            this.ProjectOwner = proj[0];
+            this.ProjectName = proj[1];
+            this.Recipe = schJob.Recipe;
+            this._localJobRoot = schJob.SavedLocalPath;
+
+            if (isRunSubfolder)
+            {
+                var runFolders = JobRunner.GetLocalRunFolders(schJob.SavedLocalPath);
+                this._localRunIndex = runFolders.FindIndex(_ =>
+                    string.Equals(
+                        Path.GetFullPath(_).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        fullRunFolder,
+                        StringComparison.OrdinalIgnoreCase));
+            }
         }
 
         private static Run GetRun(Project proj, string runID)
