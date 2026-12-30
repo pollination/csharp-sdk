@@ -297,6 +297,8 @@ namespace PollinationSDK.Wrapper
                 if (schJobInfo.LocalJob.LocalJobStatus != RunStatusEnum.Succeeded.ToString())
                 {
                     var err = JobRunner.GetJobErrors(schJobInfo.SavedLocalPath);
+                    if (string.IsNullOrEmpty(err))
+                        err = schJobInfo.LocalJob.LocalJobErrorMessage;
                     if (!string.IsNullOrEmpty(err))
                         throw new ArgumentException(err);
 
