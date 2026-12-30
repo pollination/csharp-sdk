@@ -362,6 +362,16 @@ namespace PollinationSDK.Wrapper
             throw new FileNotFoundException($"Could not find inputs.json for local run at {folder}", file);
         }
 
+        private static readonly HashSet<string> _internalLocalInputKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "simulation_id",
+            "simulation_folder",
+            "__run_id__",
+            "__runner__",
+            "__debug__",
+            "__job_logs_folder__",
+        };
+
         private List<Interface.Io.Inputs.IStep> GetLocalInputs()
         {
             if (!this.IsLocalRun)
@@ -388,7 +398,7 @@ namespace PollinationSDK.Wrapper
                     var sinput = reciptInput.ToStepInput(value);
                     stepInputs[reciptInputIndex] = sinput;
                 }
-                else
+                else if (!_internalLocalInputKeys.Contains(argName))
                 {
                     // users string input
                     var value = arg.Value;
@@ -458,12 +468,20 @@ namespace PollinationSDK.Wrapper
                 var relativePath = dup.RelativePath;
                 if (dup is RunInputAsset input)
                 {
-                    dup.LocalPath = Path.Combine(root, relativePath);
+                    var candidate = Path.Combine(root, relativePath);
+                    if (!File.Exists(candidate) && !Directory.Exists(candidate) && !string.IsNullOrEmpty(this._localJobRoot))
+                    {
+                        var rootCandidate = Path.Combine(this._localJobRoot, relativePath);
+                        if (File.Exists(rootCandidate) || Directory.Exists(rootCandidate))
+                            candidate = rootCandidate;
+                    }
+                    dup.LocalPath = candidate;
                 }
                 else if (dup is RunOutputAsset output)
                 {
-                    var relativeOutPath = output.RelativePath.Replace("/", @"\");
-                    relativeOutPath = relativeOutPath.StartsWith(@"\") ? relativeOutPath : $@"\{relativeOutPath}";
+                    var sep = Path.DirectorySeparatorChar.ToString();
+                    var relativeOutPath = output.RelativePath.Replace("/", sep).Replace("\\", sep);
+                    relativeOutPath = relativeOutPath.StartsWith(sep) ? relativeOutPath : $"{sep}{relativeOutPath}";
                     if (output.IsFile)
                     {
                         var file = Directory.GetFiles(root, "*", SearchOption.AllDirectories).OrderBy(_ => _.Length).FirstOrDefault(_ => _.EndsWith(relativeOutPath));
@@ -487,8 +505,15 @@ namespace PollinationSDK.Wrapper
                 // copy to saveAsDir
                 if (!string.IsNullOrEmpty(saveAsDir))
                 {
-                    var jobName = Path.GetFileName(root);
-                    var newPath = Path.Combine(saveAsDir, jobName, relativePath);
+                    var trimmedRoot = root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    var trimmedJobRoot = this._localJobRoot?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    var isSubRun = !string.IsNullOrEmpty(trimmedJobRoot) &&
+                        !string.Equals(Path.GetFullPath(trimmedRoot), Path.GetFullPath(trimmedJobRoot), StringComparison.OrdinalIgnoreCase);
+
+                    var subFolder = isSubRun
+                        ? Path.Combine(Path.GetFileName(trimmedJobRoot), Path.GetFileName(trimmedRoot))
+                        : Path.GetFileName(trimmedRoot);
+                    var newPath = Path.Combine(saveAsDir, subFolder, relativePath);
                     newPath = Path.GetFullPath(newPath);
                     var newRoot = Path.GetDirectoryName(newPath);
                     Directory.CreateDirectory(newRoot);
