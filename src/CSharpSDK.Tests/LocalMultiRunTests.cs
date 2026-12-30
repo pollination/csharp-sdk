@@ -1,0 +1,128 @@
+using LBT.Newtonsoft.Json;
+using NUnit.Framework;
+using PollinationSDK.Wrapper;
+using System;
+using System.Collections.Generic;
+using System.IO;
+
+namespace PollinationSDK.LocalTests
+{
+    [TestFixture]
+    public class LocalMultiRunTests
+    {
+        private string _tempDir;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _tempDir = Path.Combine(Path.GetTempPath(), "PollinationSDK_LocalMultiRunTests_" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_tempDir);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            if (Directory.Exists(_tempDir))
+                Directory.Delete(_tempDir, true);
+        }
+
+        [Test]
+        public void SaveMultiRunToFolder_IsolatesSameNamedFiles()
+        {
+            var srcA = Path.Combine(_tempDir, "srcA");
+            var srcB = Path.Combine(_tempDir, "srcB");
+            Directory.CreateDirectory(srcA);
+            Directory.CreateDirectory(srcB);
+
+            var fileA = Path.Combine(srcA, "model.hbjson");
+            var fileB = Path.Combine(srcB, "model.hbjson");
+            File.WriteAllText(fileA, "model-A-content");
+            File.WriteAllText(fileB, "model-B-content");
+
+            var workDir = Path.Combine(_tempDir, "work");
+            Directory.CreateDirectory(workDir);
+
+            var allRuns = new List<List<AnyOf<JobArgument, JobPathArgument>>>
+            {
+                new List<AnyOf<JobArgument, JobPathArgument>>
+                {
+                    new JobPathArgument("model", new ProjectFolder(path: fileA)),
+                    new JobArgument("cpu-count", 2),
+                },
+                new List<AnyOf<JobArgument, JobPathArgument>>
+                {
+                    new JobPathArgument("model", new ProjectFolder(path: fileB)),
+                    new JobArgument("cpu-count", 4),
+                },
+            };
+
+            var inputsPath = LocalRunArguments.SaveMultiRunToFolder(allRuns, workDir);
+            Assert.IsTrue(File.Exists(inputsPath));
+
+            var parsed = JsonConvert.DeserializeObject<List<Dictionary<string, object>>>(File.ReadAllText(inputsPath));
+            Assert.AreEqual(2, parsed.Count);
+            Assert.AreEqual("run_00", parsed[0]["simulation_id"].ToString());
+            Assert.AreEqual("run_01", parsed[1]["simulation_id"].ToString());
+            Assert.AreEqual("_inputs/run_00/model.hbjson", parsed[0]["model"].ToString());
+            Assert.AreEqual("_inputs/run_01/model.hbjson", parsed[1]["model"].ToString());
+
+            Assert.AreEqual("model-A-content", File.ReadAllText(Path.Combine(workDir, "_inputs", "run_00", "model.hbjson")));
+            Assert.AreEqual("model-B-content", File.ReadAllText(Path.Combine(workDir, "_inputs", "run_01", "model.hbjson")));
+        }
+
+        [Test]
+        public void CheckLocalJobStatus_And_GetLocalRunFolders_MultiRun()
+        {
+            var jobDir = Path.Combine(_tempDir, "study", "my_job");
+            var jobLogs = Path.Combine(jobDir, "__logs__");
+            var run0Dir = Path.Combine(jobDir, "run_00");
+            var run1Dir = Path.Combine(jobDir, "run_01");
+            Directory.CreateDirectory(jobLogs);
+            Directory.CreateDirectory(Path.Combine(run0Dir, "__logs__"));
+            Directory.CreateDirectory(Path.Combine(run1Dir, "__logs__"));
+
+            File.WriteAllText(
+                Path.Combine(jobLogs, "status.json"),
+                "{\"id\":\"job-1\",\"status\":{\"type\":\"JobStatus\",\"status\":\"Completed\",\"runs_completed\":1,\"runs_failed\":1,\"runs_cancelled\":0}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run0Dir, "__logs__", "status.json"),
+                "{\"id\":\"job-1_00\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Succeeded\"}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run1Dir, "__logs__", "status.json"),
+                "{\"id\":\"job-1_01\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Failed\"}}"
+            );
+            File.WriteAllText(
+                Path.Combine(run1Dir, "__logs__", "err.log"),
+                "2026-12-30 00:00:00 ERROR [run_01]: EnergyPlus failed"
+            );
+
+            // Partial failure job with >=1 succeeded run reports Succeeded so user can inspect completed runs
+            Assert.AreEqual(RunStatusEnum.Succeeded, JobRunner.CheckLocalJobStatus(Path.Combine(_tempDir, "study")));
+            Assert.AreEqual(RunStatusEnum.Succeeded, JobRunner.CheckLocalJobStatus(run0Dir));
+            Assert.AreEqual(RunStatusEnum.Failed, JobRunner.CheckLocalJobStatus(run1Dir));
+
+            var runFolders = JobRunner.GetLocalRunFolders(Path.Combine(_tempDir, "study"));
+            Assert.AreEqual(2, runFolders.Count);
+            Assert.AreEqual(run0Dir, runFolders[0]);
+            Assert.AreEqual(run1Dir, runFolders[1]);
+
+            Assert.AreEqual("2026-12-30 00:00:00 ERROR [run_01]: EnergyPlus failed", JobRunner.GetJobErrors(run1Dir));
+        }
+
+        [Test]
+        public void CheckLocalJobStatus_SingleRunBackwardCompatible()
+        {
+            var runDir = Path.Combine(_tempDir, "single", "Unnamed");
+            Directory.CreateDirectory(Path.Combine(runDir, "__logs__"));
+            File.WriteAllText(
+                Path.Combine(runDir, "__logs__", "status.json"),
+                "{\"id\":\"single-1\",\"status\":{\"type\":\"RunStatus\",\"status\":\"Succeeded\"}}"
+            );
+
+            Assert.AreEqual(RunStatusEnum.Succeeded, JobRunner.CheckLocalJobStatus(Path.Combine(_tempDir, "single")));
+            Assert.IsEmpty(JobRunner.GetLocalRunFolders(Path.Combine(_tempDir, "single")));
+        }
+    }
+}

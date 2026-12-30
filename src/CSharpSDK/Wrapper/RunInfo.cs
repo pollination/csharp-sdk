@@ -25,6 +25,8 @@ namespace PollinationSDK.Wrapper
         public string RunSlug => $"{ProjectSlug}/{RunID}";
         public string JobId { get; set; }
         public RecipeInterface Recipe { get; private set; }
+        private string _localJobRoot;
+        private int _localRunIndex = -1;
 
         //[IgnoreDataMember]
         //public string Logs { get; set; }
@@ -63,7 +65,18 @@ namespace PollinationSDK.Wrapper
             this.ProjectOwner = proj[0];
             this.ProjectName = proj[1];
             this.Recipe = localJob.Recipe;
+            this._localJobRoot = localJob.SavedLocalPath;
+        }
 
+        public RunInfo(ScheduledJobInfo localJob, string localRunFolder, int runIndex = -1)
+        {
+            this.Run = new Run(localRunFolder);
+            var proj = localJob.ProjectSlug.Split('/');
+            this.ProjectOwner = proj[0];
+            this.ProjectName = proj[1];
+            this.Recipe = localJob.Recipe;
+            this._localJobRoot = localJob.SavedLocalPath;
+            this._localRunIndex = runIndex;
         }
 
         public RunInfo(string localRunFolder)
@@ -96,6 +109,12 @@ namespace PollinationSDK.Wrapper
 
         public string GetStatusMessage()
         {
+            if (this.IsLocalRun && this.Run?.Status == null)
+            {
+                var localStatus = JobRunner.CheckLocalJobStatus(this.RunID);
+                return $"Status: {localStatus}";
+            }
+
             var s = this.Run.Status;
             return $"Status: {s.Status}; {s.Message}";
         }
@@ -277,15 +296,58 @@ namespace PollinationSDK.Wrapper
 
         public List<Interface.Io.Outputs.IDag> GetOutputs() => this.Recipe.GetOutputs();
 
+        private Dictionary<string, object> LoadLocalInputsDictionary(string folder)
+        {
+            var file = Path.Combine(folder, "inputs.json");
+            if (File.Exists(file))
+            {
+                var json = File.ReadAllText(file);
+                return LBT.Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, object>>(json);
+            }
+
+            // Multi-run local job: inputs.json lives at the job root as an array of run input dicts
+            var jobRoot = !string.IsNullOrEmpty(this._localJobRoot)
+                ? this._localJobRoot
+                : Directory.GetParent(Directory.GetParent(folder)?.FullName ?? folder)?.FullName;
+
+            if (!string.IsNullOrEmpty(jobRoot))
+            {
+                var rootInputsFile = Path.Combine(jobRoot, "inputs.json");
+                if (File.Exists(rootInputsFile))
+                {
+                    var rootJson = File.ReadAllText(rootInputsFile).TrimStart();
+                    if (rootJson.StartsWith("["))
+                    {
+                        var allRuns = LBT.Newtonsoft.Json.JsonConvert.DeserializeObject<List<Dictionary<string, object>>>(rootJson);
+                        if (allRuns != null && allRuns.Any())
+                        {
+                            var runFolderName = Path.GetFileName(folder.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                            var matched = allRuns.FirstOrDefault(_ =>
+                                _.TryGetValue("simulation_id", out var sid) &&
+                                string.Equals(sid?.ToString(), runFolderName, StringComparison.OrdinalIgnoreCase));
+                            if (matched != null)
+                                return matched;
+                            if (this._localRunIndex >= 0 && this._localRunIndex < allRuns.Count)
+                                return allRuns[this._localRunIndex];
+                        }
+                    }
+                    else
+                    {
+                        return LBT.Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, object>>(rootJson);
+                    }
+                }
+            }
+
+            throw new FileNotFoundException($"Could not find inputs.json for local run at {folder}", file);
+        }
+
         private List<Interface.Io.Inputs.IStep> GetLocalInputs()
         {
             if (!this.IsLocalRun)
                 throw new ArgumentException("This is not a local run");
 
             var folder = this.RunID;
-            var file = Path.Combine(folder, "inputs.json");
-            var json = File.ReadAllText(file);
-            var args = LBT.Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, object>>(json);
+            var args = LoadLocalInputsDictionary(folder);
 
             var recipeInputs = this.Recipe.InputList.ToList();
             var stepInputs = new Interface.Io.Inputs.IStep[recipeInputs.Count];

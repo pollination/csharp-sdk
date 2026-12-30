@@ -138,7 +138,7 @@ namespace PollinationSDK
         internal static string RecipeCacheFolder
         {
             get { 
-                var p = Path.Combine(Path.GetTempPath(), "Pollination", "Recipes");
+                var p = Path.Combine(Path.GetTempPath(), "Pollination", "Recipes", "v2");
                 Directory.CreateDirectory(p);
                 return p;
             }
