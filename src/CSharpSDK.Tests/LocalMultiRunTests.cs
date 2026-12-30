@@ -252,5 +252,84 @@ namespace PollinationSDK.LocalTests
             var loadedIn0 = r0.LoadLocalRunAssets(new List<RunAssetBase>(r0.GetInputAssets()));
             Assert.AreEqual("model-0", File.ReadAllText(loadedIn0[0].LocalPath));
         }
+
+        [Test]
+        public void SingleRun_EndToEnd_BackwardCompatibleWithLegacyLayoutAndStatus()
+        {
+            var srcDir = Path.Combine(_tempDir, "src_single");
+            Directory.CreateDirectory(srcDir);
+            var modelSrc = Path.Combine(srcDir, "model.hbjson");
+            File.WriteAllText(modelSrc, "single-model-data");
+
+            var workRoot = Path.Combine(_tempDir, "SingleStudy");
+            var simDir = Path.Combine(workRoot, "SingleStudy");
+            Directory.CreateDirectory(Path.Combine(simDir, "__logs__"));
+
+            // Save single-run inputs using legacy SaveToFolder path
+            var singleArgs = new List<AnyOf<JobArgument, JobPathArgument>>
+            {
+                new JobPathArgument("model", new ProjectFolder(path: modelSrc)),
+                new JobArgument("cpu-count", 2),
+            };
+            var inputsPath = new LocalRunArguments(singleArgs).SaveToFolder(workRoot);
+            Assert.IsTrue(File.Exists(inputsPath));
+            Assert.IsTrue(File.ReadAllText(inputsPath).TrimStart().StartsWith("{"));
+
+            // Legacy status.json (no "type" key on status object)
+            File.WriteAllText(
+                Path.Combine(simDir, "__logs__", "status.json"),
+                "{\"id\":\"legacy-1\",\"status\":{\"status\":\"Succeeded\"}}"
+            );
+            File.WriteAllText(Path.Combine(simDir, "eui.json"), "{\"eui\": 42}");
+
+            var recipe = new RecipeInterface(
+                metadata: new MetaData("annual-energy-use", "0.5.11"),
+                source: "https://api.pollination.solutions/registries/ladybug-tools/recipe/annual-energy-use/0.5.11",
+                inputs: new List<AnyOf<DAGGenericInput, DAGStringInput, DAGIntegerInput, DAGNumberInput, DAGBooleanInput, DAGFolderInput, DAGFileInput, DAGPathInput, DAGArrayInput, DAGJSONObjectInput>>
+                {
+                    new DAGFileInput("model", required: true),
+                    new DAGIntegerInput("cpu-count", _default: 1),
+                },
+                outputs: new List<AnyOf<DAGGenericOutput, DAGStringOutput, DAGIntegerOutput, DAGNumberOutput, DAGBooleanOutput, DAGFolderOutput, DAGFileOutput, DAGPathOutput, DAGArrayOutput, DAGJSONObjectOutput>>
+                {
+                    new DAGFileOutput("eui", from: new FileReference("eui.json"))
+                }
+            );
+            var jobInfo = new JobInfo(recipe);
+            jobInfo.SetLocalJob("pollination", "demo", _tempDir, 2);
+            jobInfo.LocalJobStatus = JobRunner.CheckLocalJobStatus(workRoot).ToString();
+            Assert.AreEqual(RunStatusEnum.Succeeded.ToString(), jobInfo.LocalJobStatus);
+            Assert.IsEmpty(JobRunner.GetLocalRunFolders(workRoot));
+
+            var schJob = new ScheduledJobInfo(jobInfo, workRoot);
+            File.WriteAllText(Path.Combine(workRoot, "job.json"), schJob.ToJson());
+
+            // Reload from disk like BrowseLocalJob / CheckStudyStatus
+            var reloadedJob = ScheduledJobInfo.From(workRoot);
+            var runInfo = reloadedJob.GetRunInfo(0);
+            Assert.IsTrue(runInfo.IsLocalRun);
+            Assert.AreEqual(workRoot, runInfo.RunID);
+            Assert.AreEqual("Status: Succeeded", runInfo.GetStatusMessage());
+
+            // Verify GetInputs, GetOutputAssets, AssetBase.GetRunInfo (both cached & uncached), and LoadLocalRunAssets
+            var inputs = runInfo.GetInputs();
+            Assert.AreEqual(2, inputs.Count);
+
+            var outAssets = runInfo.GetOutputAssets("grasshopper");
+            Assert.AreSame(runInfo, outAssets[0].GetRunInfo());
+
+            // Simulate uncached RunOutputAsset reconstructed from LOCAL:<workRoot>
+            var uncachedAsset = new RunOutputAsset(recipe.GetOutputs()[0], "grasshopper", $"LOCAL:{workRoot}");
+            var rebuiltRunInfo = uncachedAsset.GetRunInfo();
+            Assert.AreEqual(workRoot, rebuiltRunInfo.RunID);
+
+            var saveAsDir = Path.Combine(_tempDir, "exported");
+            var loadedOut = rebuiltRunInfo.LoadLocalRunAssets(new List<RunAssetBase>(outAssets), saveAsDir);
+            Assert.AreEqual("{\"eui\": 42}", File.ReadAllText(loadedOut[0].LocalPath));
+            Assert.AreEqual(Path.Combine(saveAsDir, "SingleStudy", "eui.json"), loadedOut[0].LocalPath);
+
+            var loadedIn = rebuiltRunInfo.LoadLocalRunAssets(new List<RunAssetBase>(rebuiltRunInfo.GetInputAssets()));
+            Assert.AreEqual("single-model-data", File.ReadAllText(loadedIn[0].LocalPath));
+        }
     }
 }
